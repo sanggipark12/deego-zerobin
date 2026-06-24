@@ -1,0 +1,14 @@
+# CUDA GPU 환경 기준.
+# torch / torchvision 은 CUDA 빌드를 설치하세요(예: PyTorch 공식 index-url 사용).
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+torch
+torchvision
+onnxruntime-gpu
+opencv-python
+numpy
+Pillow
+scikit-learn
+matplotlib
+seaborn
+pyyaml
+tqdm

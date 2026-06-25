@@ -54,7 +54,7 @@ def main():
     save_class_to_idx(class_to_idx, os.path.join(run_dir, "class_to_idx.json"))
 
     input_size = tuple(cfg.model.input_size)
-    train_tf = build_train_transforms(input_size)
+    train_tf = build_train_transforms(input_size, aug=cfg.get("augment"))
     eval_tf = build_eval_transforms(input_size)
 
     train_ds, val_ds = build_train_val_datasets(

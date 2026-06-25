@@ -1,5 +1,4 @@
-"""EfficientNet + ECA(Efficient Channel Attention) 분류기.
-deego-ai-v3 custom_model.py 의 ECALayer / CustomEfficientNetWithECA 계승."""
+"""EfficientNet + ECA(Efficient Channel Attention) 분류기."""
 import torch
 import torch.nn as nn
 import torchvision.models as models

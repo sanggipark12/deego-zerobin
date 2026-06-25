@@ -4,8 +4,8 @@
 device: cuda          # cuda | cpu
 
 data:
-  train_dir: data         # 크롭된 객체 이미지 (클래스별 폴더) -> train/val 로 분할
-  test_dir: test_data     # 전체 프레임 이미지 (클래스별 폴더) -> YOLOX 크롭 후 분류
+  train_dir: ../image_clustering/train/cl_data         # 크롭된 객체 이미지 (클래스별 폴더) -> train/val 로 분할
+  test_dir: ../data/val     # 전체 프레임 이미지 (클래스별 폴더) -> YOLOX 크롭 후 분류
   classes: [labeled_pet, pe, pet, pp, ps]   # 라벨 매핑 고정 (정렬/순서 그대로 인덱스)
   val_split: 0.2          # train_dir 에서 검증셋으로 떼어낼 비율 (클래스별 stratified)
   seed: 42
@@ -16,15 +16,32 @@ model:
   ratio: 0.4              # classifier hidden size 비율
   k_size: 3               # ECA conv1d kernel size
 
+# 학습 증강. 테스트가 저조도/검은 배경이라 밝기를 어두운 쪽으로 강하게 흔든다.
+augment:
+  bg_replace_p: 0.5               # 배경 치환 적용 확률 (코너색 chroma 키잉 -> 검게)
+  bg_replace_thresh: 60           # 배경 판정 색거리 임계값(클수록 더 많이 배경으로 봄)
+  bg_replace_fill_max: 30         # 치환색을 [0, fill_max] 어두운 회색에서 랜덤
+  brightness_range: [0.35, 1.1]   # 비대칭 밝기 스케일 (<1 어둡게)
+  brightness_p: 0.8
+  gamma_range: [0.7, 2.0]         # gamma>1 이면 어두워짐(저노출 모사)
+  gamma_p: 0.6
+  contrast: 0.4
+  saturation: 0.3
+  hue: 0.05
+  grayscale_p: 0.1                # 색 의존도 낮춤
+  hflip_p: 0.5
+  vflip_p: 0.5
+  erasing_p: 0.2
+
 train:
-  epochs: 50
+  epochs: 10
   batch_size: 32
   num_workers: 8
-  patience: 10            # early stopping
+  patience: 8            # early stopping
   gamma: 2.0              # focal loss
-  unfreeze_last_at: 5     # 이 epoch 에 features[-1] 언프리징
-  unfreeze_all_at: 10     # 이 epoch 에 features 전체 언프리징
-  checkpoint_every: 5
+  unfreeze_last_at: 3     # 이 epoch 에 features[-1] 언프리징
+  unfreeze_all_at: 7      # 이 epoch 에 features 전체 언프리징 (epochs=10 안에 들어오도록)
+  checkpoint_every: 2
   lr:
     classifier: 1.0e-4
     eca: 1.0e-5
@@ -41,7 +58,7 @@ yolox:
   input_size: [512, 640]  # (H, W) - ONNX 세션에서 자동 감지 실패 시 fallback
   conf_thre: 0.5
   nms_thre: 0.3
-  decode_in_model: false  # ONNX export 시 디코딩 미포함이면 false (grid/stride 디코딩 수행)
+  decode_in_model: true  # 이 ONNX는 모델 내부에서 grid/stride 디코딩 수행 (출력이 이미 픽셀 좌표)
   class_agnostic: true    # 위치만 필요하므로 클래스 무시
   fallback_full_frame: false  # 검출 0개일 때 전체 프레임을 분류에 사용할지
 

@@ -20,7 +20,6 @@ logger = get_logger(__name__)
 
 
 def freeze_except_batchnorm(module):
-    """BatchNorm 계층은 학습 가능 상태로 두고 나머지는 freeze (재귀)."""
     for child in module.children():
         if isinstance(child, nn.BatchNorm2d):
             for param in child.parameters():
@@ -28,7 +27,7 @@ def freeze_except_batchnorm(module):
         else:
             for param in child.parameters():
                 param.requires_grad = False
-            freeze_except_batchnorm(child)
+            freeze_except_batchnorm(child)  # 재귀적으로 적용
 
 
 class Trainer:
@@ -56,14 +55,15 @@ class Trainer:
         lr = self.cfg.train.lr
         wd = self.cfg.train.weight_decay
 
+        # BatchNorm 계층은 freeze하지 않고 학습상태(train())를 유지하기
         freeze_except_batchnorm(m.features)
+
+        # Validation Loss가 개선되지 않으면 학습률을 줄이는 전략
+        # factor: 몇 퍼센트로 줄이는가
         self.optimizer = torch.optim.AdamW([
-            {"params": m.classifier.parameters(),
-             "lr": lr.classifier, "weight_decay": wd.classifier},
-            {"params": m.eca.parameters(),
-             "lr": lr.eca, "weight_decay": wd.eca},
-            {"params": m.features[-1].parameters(),
-             "lr": lr.last_block, "weight_decay": wd.last_block},
+            {"params": m.classifier.parameters(), "lr": lr.classifier, "weight_decay": wd.classifier},
+            {"params": m.eca.parameters(), "lr": lr.eca, "weight_decay": wd.eca},
+            {"params": m.features[-1].parameters(), "lr": lr.last_block, "weight_decay": wd.last_block},
             {"params": itertools.chain(
                 *(m.features[i].parameters() for i in range(len(m.features) - 1))),
              "lr": lr.backbone, "weight_decay": wd.backbone},
@@ -86,22 +86,24 @@ class Trainer:
 
     def _train_epoch(self, loader, epoch):
         self.model.train()
-        running = 0.0
-        for data, label in tqdm.tqdm(loader, desc=f"[Train] Epoch {epoch + 1}"):
+        train_loss = 0.0
+        for data, label in tqdm.tqdm(loader, desc=f"[Train] Epoch {epoch+1}"):
             data, label = data.to(self.device), label.to(self.device)
             self.optimizer.zero_grad()
             preds = self.model(data)
             loss = self.criterion(preds, label)
             loss.backward()
             self.optimizer.step()
-            running += loss.item() * data.size(0)
-        return running / len(loader.dataset)
+            train_loss += loss.item() * data.size(0)
+        return train_loss / len(loader.dataset)
 
     @torch.no_grad()
     def _validate(self, loader):
         self.model.eval()
         val_loss = 0.0
-        all_labels, all_preds = [], []
+        all_labels = []
+        all_preds = []
+        
         for data, label in loader:
             data, label = data.to(self.device), label.to(self.device)
             preds = self.model(data)

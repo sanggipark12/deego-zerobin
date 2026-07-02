@@ -10,8 +10,8 @@ import os
 import torch
 from torch.utils.data import DataLoader
 
-from src.data.dataset import (build_class_to_idx, build_train_val_datasets,
-                              save_class_to_idx)
+from src.data.dataset import (build_class_to_idx, build_splits,
+                              save_class_to_idx, save_samples_manifest)
 from src.data.transforms import build_eval_transforms, build_train_transforms
 from src.engine.trainer import Trainer
 from src.models.efficientnet_eca import build_model
@@ -57,13 +57,25 @@ def main():
     train_tf = build_train_transforms(input_size)
     eval_tf = build_eval_transforms(input_size)
 
-    train_ds, val_ds = build_train_val_datasets(
-        cfg.data.train_dir, class_to_idx, train_tf, eval_tf,
-        val_split=cfg.data.val_split, seed=cfg.data.seed,
+    splits = build_splits(
+        list(cfg.data.real_dirs), list(cfg.data.supp_dirs), class_to_idx,
+        train_tf, eval_tf, val_split=cfg.data.val_split,
+        test_split=cfg.data.test_split,
+        min_test_per_class=cfg.data.min_test_per_class, seed=cfg.data.seed,
     )
-    logger.info("train=%d, val=%d, classes=%s", len(train_ds), len(val_ds), classes)
+    train_ds, val_ds = splits["train"], splits["val"]
+    logger.info("train=%d, val=%d, test_real=%d, test_supp=%d, classes=%s",
+                len(train_ds), len(val_ds), len(splits["test_real"]),
+                len(splits["test_supp"]), classes)
     if len(train_ds) == 0:
-        raise RuntimeError(f"{cfg.data.train_dir} 에 학습 이미지가 없습니다.")
+        raise RuntimeError(
+            f"{cfg.data.real_dirs} / {cfg.data.supp_dirs} 에 학습 이미지가 없습니다.")
+
+    # 홀드아웃 테스트셋을 매니페스트로 저장 -> tools.test 가 동일 분할을 재현
+    save_samples_manifest(splits["test_real"].samples,
+                          os.path.join(run_dir, "test_real_manifest.json"))
+    save_samples_manifest(splits["test_supp"].samples,
+                          os.path.join(run_dir, "test_supp_manifest.json"))
 
     train_loader = DataLoader(train_ds, batch_size=cfg.train.batch_size,
                               num_workers=cfg.train.num_workers, shuffle=True,

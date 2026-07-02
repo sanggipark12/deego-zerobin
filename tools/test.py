@@ -1,4 +1,7 @@
-"""테스트 진입점: test_data/ 전체 프레임 -> YOLOX 크롭 -> 분류 평가.
+"""테스트 진입점: 학습 시 홀드아웃한 크롭 테스트셋을 분류기로 직접 평가한다.
+
+배포 대상이 컨베이어이므로 test_real(on_conveyor 홀드아웃)이 주 지표,
+test_supp(aihub 홀드아웃)이 보조 지표다. 각각 분리해 리포트/혼동행렬을 저장한다.
 
 사용 예:
     python -m tools.test --run-name exp1
@@ -8,26 +11,62 @@ import argparse
 import os
 
 import torch
+from torch.utils.data import DataLoader
 
-from src.data.dataset import load_class_to_idx
+from src.data.dataset import (FolderClassificationDataset, load_class_to_idx,
+                              load_samples_manifest)
 from src.data.transforms import build_eval_transforms
-from src.detection.yolox_onnx import YoloxOnnxDetector
-from src.engine.evaluator import evaluate_detection_pipeline
+from src.engine.evaluator import evaluate_classifier
 from src.models.efficientnet_eca import build_model
 from src.utils.config import apply_overrides, load_config
 from src.utils.logging import get_logger
+from src.utils.metrics import text_report
 from src.utils.plotting import plot_confusion_matrix
 
 logger = get_logger("test")
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="zerobin 검출+분류 테스트")
+    p = argparse.ArgumentParser(description="zerobin 홀드아웃 크롭 분류 테스트")
     p.add_argument("--config", default="configs/default.yaml")
     p.add_argument("--run-name", required=True)
     p.add_argument("--weights", default=None, help="분류기 .pth (기본: best finetune)")
     p.add_argument("--device", default=None)
     return p.parse_args()
+
+
+def _evaluate_split(name, label, manifest_path, model, class_to_idx, class_names,
+                    eval_tf, cfg, records_dir, plots_dir, run_name, device):
+    """단일 홀드아웃 매니페스트를 평가하고 리포트/혼동행렬을 저장한다."""
+    if not os.path.exists(manifest_path):
+        logger.warning("%s 매니페스트 없음: %s (건너뜀)", label, manifest_path)
+        return
+    samples = load_samples_manifest(manifest_path)
+    if not samples:
+        logger.warning("%s 테스트셋이 비어 있음 (건너뜀)", label)
+        return
+
+    ds = FolderClassificationDataset(img_dir=None, class_to_idx=class_to_idx,
+                                     transform=eval_tf, samples=samples)
+    loader = DataLoader(ds, batch_size=cfg.train.batch_size,
+                        num_workers=cfg.train.num_workers, shuffle=False,
+                        pin_memory=True)
+    result = evaluate_classifier(model, loader, device=device)
+    report = text_report(result["labels"], result["preds"], target_names=class_names)
+
+    logger.info("[%s] n=%d accuracy=%.4f precision=%.4f",
+                label, len(samples), result["accuracy"], result["precision"])
+    print(f"===== {label} (n={len(samples)}) =====")
+    print(report)
+
+    with open(os.path.join(records_dir, f"{run_name}_test_{name}_report.txt"),
+              "w", encoding="utf-8") as f:
+        f.write(f"{label} 테스트셋 크기: {len(samples)}\n")
+        f.write(f"accuracy={result['accuracy']:.4f} "
+                f"precision={result['precision']:.4f}\n\n")
+        f.write(report)
+    plot_confusion_matrix(result["labels"], result["preds"], class_names,
+                          os.path.join(plots_dir, f"{run_name}_test_{name}_cm.png"))
 
 
 def main():
@@ -51,36 +90,23 @@ def main():
     model.to(device)
     logger.info("분류기 로드: %s", weights_path)
 
-    detector = YoloxOnnxDetector(
-        cfg.yolox.weights, input_size=tuple(cfg.yolox.input_size),
-        conf_thre=cfg.yolox.conf_thre, nms_thre=cfg.yolox.nms_thre,
-        decode_in_model=cfg.yolox.decode_in_model,
-        class_agnostic=cfg.yolox.class_agnostic,
-        fallback_full_frame=cfg.yolox.fallback_full_frame, device=device,
-    )
-
     eval_tf = build_eval_transforms(tuple(cfg.model.input_size))
-    result = evaluate_detection_pipeline(
-        model, detector, cfg.data.test_dir, class_to_idx, eval_tf, device=device)
 
     records_dir = os.path.join(run_dir, "records")
     plots_dir = os.path.join(run_dir, "plots")
     os.makedirs(records_dir, exist_ok=True)
     os.makedirs(plots_dir, exist_ok=True)
 
-    if result.get("report"):
-        logger.info("정확도=%.4f, precision=%.4f",
-                    result["accuracy"], result["precision"])
-        print(result["report"])
-        with open(os.path.join(records_dir, f"{args.run_name}_test_report.txt"),
-                  "w", encoding="utf-8") as f:
-            f.write(f"검출 실패: {result['n_no_detection']}/{result['n_total']}\n\n")
-            f.write(result["report"])
-        plot_confusion_matrix(result["labels"], result["preds"], class_names,
-                              os.path.join(plots_dir, f"{args.run_name}_test_cm.png"))
-    else:
-        logger.warning("평가 가능한 검출 결과가 없습니다 (검출 실패 %d/%d).",
-                       result["n_no_detection"], result["n_total"])
+    # 주 지표: 실환경(on_conveyor) 홀드아웃
+    _evaluate_split("real", "실환경(on_conveyor) 주 지표",
+                    os.path.join(run_dir, "test_real_manifest.json"),
+                    model, class_to_idx, class_names, eval_tf, cfg,
+                    records_dir, plots_dir, args.run_name, device)
+    # 보조 지표: aihub 홀드아웃
+    _evaluate_split("supp", "보충(aihub) 보조 지표",
+                    os.path.join(run_dir, "test_supp_manifest.json"),
+                    model, class_to_idx, class_names, eval_tf, cfg,
+                    records_dir, plots_dir, args.run_name, device)
 
 
 if __name__ == "__main__":

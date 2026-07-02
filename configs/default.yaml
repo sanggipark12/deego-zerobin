@@ -4,10 +4,13 @@
 device: cuda          # cuda | cpu
 
 data:
-  train_dir: data         # 크롭된 객체 이미지 (클래스별 폴더) -> train/val 로 분할
-  test_dir: test_data     # 전체 프레임 이미지 (클래스별 폴더) -> YOLOX 크롭 후 분류
-  classes: [labeled_pet, pe, pet, pp, ps]   # 라벨 매핑 고정 (정렬/순서 그대로 인덱스)
-  val_split: 0.2          # train_dir 에서 검증셋으로 떼어낼 비율 (클래스별 stratified)
+  real_dirs: [../data/on_conveyor_crops]   # 실환경(컨베이어) 크롭 소스 -> 주 테스트 출처
+  supp_dirs: [../data/aihub_supplement]     # 보충(스튜디오) 크롭 소스 -> 보조 테스트 출처
+  classes: [can, color_pet, glass, labeled_pet, other_pet, other_plastic,
+            pe, pec, pet, pp, ps, trash]    # 라벨 매핑 고정 (순서 그대로 인덱스)
+  val_split: 0.2          # trainpool 에서 검증셋으로 떼어낼 비율 (클래스별 stratified)
+  test_split: 0.2         # 각 소스에서 테스트로 홀드아웃할 비율 (클래스별 stratified)
+  min_test_per_class: 5   # 희소 클래스 테스트 최소 개수 보장 (floor)
   seed: 42
 
 model:

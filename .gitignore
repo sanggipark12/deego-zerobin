@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Virtual environments
+myvenv/
+venv/
+.venv/
+env/
+
+# Training / experiment outputs
+outputs/
+
+# OS
+.DS_Store
